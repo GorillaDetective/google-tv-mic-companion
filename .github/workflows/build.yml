@@ -1,4 +1,4 @@
-name: Build TV Mic Companion 1.4
+name: Build TV Mic Companion 1.4b
 on:
   workflow_dispatch:
   push:
@@ -32,14 +32,14 @@ jobs:
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.7.3' }
           android {
-            namespace 'com.microute.tv.legacytest'
+            namespace 'com.microute.tv.hybridtestv14b'
             compileSdk 35
             defaultConfig {
-              applicationId 'com.microute.tv.legacytest'
+              applicationId 'com.microute.tv.hybridtestv14b'
               minSdk 31
               targetSdk 35
               versionCode 5
-              versionName '1.4'
+              versionName '1.4b'
             }
           }
           EOF
@@ -59,7 +59,7 @@ jobs:
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-            <application android:label="TV Mic Companion 1.4" android:theme="@style/AppTheme" android:allowBackup="false">
+            <application android:label="TV Mic Companion 1.4b" android:theme="@style/AppTheme" android:allowBackup="false">
               <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
               </activity>
@@ -67,7 +67,7 @@ jobs:
           </manifest>
           EOF
           cat > app/src/main/java/com/microute/tv/MainActivity.java <<'EOF'
-          package com.microute.tv.legacytest;
+          package com.microute.tv.hybridtestv14b;
           import android.Manifest;
           import android.app.Activity;
           import android.content.*;
@@ -83,7 +83,7 @@ jobs:
            Runnable refresh=new Runnable(){public void run(){update();h.postDelayed(this,500);}};
            public void onCreate(Bundle b){super.onCreate(b);a=(AudioManager)getSystemService(AUDIO_SERVICE);setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
            ScrollView sc=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(32,12,32,12);sc.addView(l);setContentView(sc);
-           TextView title=new TextView(this);title.setText("TV Mic Companion 1.4 - hybrid test");title.setTextSize(26);l.addView(title);status=new TextView(this);status.setTextSize(18);l.addView(status);
+           TextView title=new TextView(this);title.setText("TV Mic Companion 1.4b - hybrid test");title.setTextSize(26);l.addView(title);status=new TextView(this);status.setTextSize(18);l.addView(status);
            button(l,"Start legacy SCO",()->route(true));button(l,"Start modern route",()->route(false));button(l,"Test hybrid SCO mic + stereo tone",()->hybrid());button(l,"Test 16 kHz voice tone",()->test(false,16000));button(l,"Test 5-second microphone loopback",()->test(true,16000));button(l,"Stop / restore normal audio",()->stop());
            TextView hint=new TextView(this);hint.setText("Keep volume low. Speak during the 8-second hybrid tone. No recordings saved. Tests stop when leaving this app.");l.addView(hint);
            IntentFilter f=new IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED);if(Build.VERSION.SDK_INT>=33)registerReceiver(rx,f,Context.RECEIVER_EXPORTED);else registerReceiver(rx,f);
@@ -116,10 +116,10 @@ jobs:
           }
           EOF
           gradle --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk TV-Mic-Companion-v1.4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk TV-Mic-Companion-v1.4b.apk
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v1.4 >/dev/null 2>&1 || gh release create v1.4 --title 'TV Mic Companion 1.4' --notes 'Foreground SCO microphone and A2DP stereo diagnostic; no saved recordings or network access.'
-          gh release upload v1.4 TV-Mic-Companion-v1.4.apk --clobber
+          gh release view v1.4b >/dev/null 2>&1 || gh release create v1.4b --title 'TV Mic Companion 1.4b' --notes 'Foreground SCO microphone and A2DP stereo diagnostic; no saved recordings or network access.'
+          gh release upload v1.4b TV-Mic-Companion-v1.4b.apk --clobber
