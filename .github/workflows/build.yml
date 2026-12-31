@@ -1,0 +1,141 @@
+name: Build TV Mic Companion
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Build APK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          mkdir -p app/src/main/java/com/microute/tv
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'TVMicCompanion'
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.microute.tv'
+            compileSdk 35
+            defaultConfig {
+              applicationId 'com.microute.tv'
+              minSdk 31
+              targetSdk 35
+              versionCode 1
+              versionName '1.0'
+            }
+          }
+          EOF
+          mkdir -p app/src/main/res/values-v35 app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar"/></resources>
+          EOF
+          cat > app/src/main/res/values-v35/styles.xml <<'EOF'
+          <resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar"><item name="android:windowOptOutEdgeToEdgeEnforcement">true</item></style></resources>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="TV Mic Companion" android:theme="@style/AppTheme" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name=".RouteService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/microute/tv/MainActivity.java <<'EOF'
+          package com.microute.tv;
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.media.*;
+          import android.os.*;
+          import android.widget.*;
+          public class MainActivity extends Activity {
+            TextView status; AudioManager audio; Handler h=new Handler(Looper.getMainLooper());
+            Runnable refresh=new Runnable(){public void run(){update();h.postDelayed(this,1000);}};
+            public void onCreate(Bundle b){super.onCreate(b);audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+              LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(48,28,48,28);setContentView(l);
+              TextView title=new TextView(this);title.setText("TV Mic Companion");title.setTextSize(30);l.addView(title);
+              status=new TextView(this);status.setTextSize(20);l.addView(status);
+              button(l,"Start Bluetooth route",()->startRoute());
+              button(l,"Go to Google TV Home",()->{Intent i=new Intent(Intent.ACTION_MAIN);i.addCategory(Intent.CATEGORY_HOME);startActivity(i);});
+              button(l,"Stop / restore normal audio",()->{stopService(new Intent(this,RouteService.class));update();});
+              TextView help=new TextView(this);help.setText("Start route, then go Home and open Moonlight V+. Return here to stop when finished. No microphone is recorded by this app. A route request is not proof of microphone capture.");help.setTextSize(18);l.addView(help);
+            }
+            void button(LinearLayout l,String text,Runnable r){Button b=new Button(this);b.setText(text);b.setOnClickListener(v->r.run());l.addView(b);}
+            void startRoute(){if(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},1);return;}if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!asked){asked=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},2);return;}try{startForegroundService(new Intent(this,RouteService.class));}catch(Exception e){RouteService.state="Start failed: "+e.getMessage();}update();}
+            boolean asked=false;
+            void update(){AudioDeviceInfo d=audio.getCommunicationDevice();status.setText(RouteService.state+"\nCurrent communication route: "+(d==null?"None":d.getProductName()+" (type "+d.getType()+")")+"\nAudio mode: "+audio.getMode());}
+            @Override protected void onResume(){super.onResume();h.post(refresh);}
+            @Override protected void onPause(){h.removeCallbacks(refresh);super.onPause();}
+            @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==2||(r==1&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED))startRoute();}
+          }
+          EOF
+          cat > app/src/main/java/com/microute/tv/RouteService.java <<'EOF'
+          package com.microute.tv;
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ServiceInfo;
+          import android.media.*;
+          import android.os.*;
+          public class RouteService extends Service {
+            static volatile String state="Stopped";
+            AudioManager audio; boolean changed=false; boolean active=false;
+            @Override public IBinder onBind(Intent i){return null;}
+            @Override public int onStartCommand(Intent i,int flags,int id){
+              if(i!=null&&"STOP".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
+              if(active)return START_NOT_STICKY;
+              try{
+                NotificationManager nm=getSystemService(NotificationManager.class);
+                nm.createNotificationChannel(new NotificationChannel("route","Bluetooth route",NotificationManager.IMPORTANCE_LOW));
+                PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
+                PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,RouteService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
+                Notification n=new Notification.Builder(this,"route").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("TV Mic Companion").setContentText("Bluetooth route requested. Stop when finished.").setContentIntent(open).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build();
+                if(Build.VERSION.SDK_INT>=34)startForeground(1,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);else startForeground(1,n);
+                audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+                AudioDeviceInfo target=null;
+                for(AudioDeviceInfo d:audio.getAvailableCommunicationDevices())if(d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||d.getType()==AudioDeviceInfo.TYPE_BLE_HEADSET){if(target==null)target=d;if(d.getProductName().toString().toLowerCase(java.util.Locale.ROOT).contains("airpods")){target=d;break;}}
+                if(target==null)throw new IllegalStateException("No Bluetooth communication device detected");
+                audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
+                boolean ok=audio.setCommunicationDevice(target);
+                if(!ok)throw new IllegalStateException("Android rejected Bluetooth route");
+                active=true;state="Route accepted: "+target.getProductName()+". Open Moonlight to test.";
+              }catch(Exception e){state="Failed: "+e.getMessage();stopSelf();}
+              return START_NOT_STICKY;
+            }
+            @Override public void onDestroy(){if(changed&&audio!=null){try{audio.clearCommunicationDevice();audio.setMode(AudioManager.MODE_NORMAL);}catch(Exception ignored){}}if(active)state="Stopped / route released";active=false;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+          }
+          EOF
+          gradle --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk TV-Mic-Companion-v1.0.apk
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.0 >/dev/null 2>&1 || gh release create v1.0 --title 'TV Mic Companion 1.0' --notes 'Experimental Bluetooth routing companion. No microphone capture or network access.'
+          gh release upload v1.0 TV-Mic-Companion-v1.0.apk --clobber
